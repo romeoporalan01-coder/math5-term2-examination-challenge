@@ -26,6 +26,9 @@ button,input{font:inherit}button{cursor:pointer}
 @keyframes pulse{to{transform:scale(1.05)}}@keyframes pop{0%{transform:scale(.92);opacity:.4}100%{transform:scale(1);opacity:1}}@keyframes confettiFall{to{transform:translateY(110vh) rotate(720deg);opacity:0}}
 .question-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:.9rem}.qnumber{font-weight:900;color:var(--blue)}
 .question{font-size:clamp(1.15rem,2.7vw,1.65rem);line-height:1.42;font-weight:850;color:var(--navy);margin:18px 0 20px;animation:pop .25s ease-out;white-space:pre-line}
+.reader-word{border-radius:4px;padding:0 1px;transition:background-color .08s}
+.reader-word.active{background:#fde047;color:#172554;box-shadow:0 0 0 2px #fde047}
+.reader-word.spoken{background:#fed7aa;color:#7c2d12}
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:11px}.choice{display:flex;align-items:flex-start;gap:10px;text-align:left;padding:14px;border:2px solid var(--line);border-radius:15px;background:#fff;color:var(--ink);font-weight:650;min-height:62px;line-height:1.35;transition:.15s}.choice:hover:not(:disabled){border-color:#60a5fa;background:#f8fbff;transform:translateY(-1px)}.letter{flex:0 0 30px;height:30px;border-radius:9px;background:#dbeafe;color:#1d4ed8;display:grid;place-items:center;font-weight:950}.choice.correct{border-color:#22c55e;background:#f0fdf4}.choice.wrong{border-color:#ef4444;background:#fef2f2}.choice:disabled{cursor:default}
 .feedback{margin-top:15px;border-radius:14px;padding:13px 15px;font-weight:750;display:none}.feedback.show{display:block;animation:pop .2s}.feedback.good{background:#dcfce7;color:#166534}.feedback.bad{background:#fee2e2;color:#991b1b}.controls{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:17px}.small-actions{display:flex;gap:8px;flex-wrap:wrap}.small-actions button{padding:9px 12px}
 .results{text-align:center}.podium{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:20px 0}.rank{border:1px solid var(--line);border-radius:15px;padding:14px;background:#f8fafc}.rank:first-child{background:#fffbeb;border-color:#fcd34d}.rank strong{display:block;font-size:1.2rem}.rank .big{font-size:1.7rem;font-weight:950;color:var(--blue)}
@@ -43,6 +46,7 @@ footer{text-align:center;color:var(--muted);font-size:.8rem;padding:14px}
   <div class="top-actions">
     <button id="soundBtn" type="button" aria-pressed="true">🔊 Sound: On</button>
     <button id="readerTop" type="button">🔈 Read aloud</button>
+    <button id="readerModeBtn" type="button" aria-pressed="false">🔈 Text Reader: OFF (30s)</button>
     <button id="settingsBtn" type="button">⚙️ Google Sheet</button>
   </div>
 </header>
@@ -55,7 +59,7 @@ footer{text-align:center;color:var(--muted);font-size:.8rem;padding:14px}
 
   <section id="setup" class="panel">
     <h2>👥 Set up your three players</h2>
-    <p class="hint">Enter three player or team names. Each player gets one turn per question. Correct answer: <b>10 points</b>. Each turn has 30 seconds.</p>
+    <p class="hint">Enter three player or team names. Each player gets one turn per question. Correct answer: <b>10 points</b>. Each turn has 30 seconds, or 60 seconds when Text Reader is ON.</p>
     <div class="setup-grid">
       <div class="field"><label for="name0">Player 1</label><input id="name0" maxlength="28" value="Player 1"></div>
       <div class="field"><label for="name1">Player 2</label><input id="name1" maxlength="28" value="Player 2"></div>
@@ -80,7 +84,7 @@ footer{text-align:center;color:var(--muted);font-size:.8rem;padding:14px}
       <div class="question-head"><span id="topicLabel">Fractions and decimals</span><span class="qnumber" id="qnumber">ITEM 1</span></div>
       <div id="questionText" class="question"></div>
       <div class="small-actions">
-        <button class="btn secondary" id="readBtn" type="button">🔈 Read question & choices</button>
+        <button class="btn secondary" id="readBtn" type="button">🔈 Read & highlight question and choices</button>
         <button class="btn secondary" id="stopReadBtn" type="button">⏹ Stop reader</button>
       </div>
       <div id="choices" class="choices" style="margin-top:15px"></div>
@@ -158,6 +162,7 @@ const QUESTIONS = [
 ];
 
 let players=[], scores=[0,0,0], qIndex=0, turn=0, timeLeft=30, timerId=null, answered=false, history=[], soundOn=true, apiUrl="", sessionId="";
+let readerMode=false, speechToken=0;
 const $=id=>document.getElementById(id);
 const letters=["A","B","C","D"];
 function setStatus(msg,kind=""){["sheetStatusSetup","sheetStatusModal"].forEach(id=>{const e=$(id);if(e){e.textContent=msg;e.className="status "+kind;}})}
@@ -166,22 +171,87 @@ try{apiUrl=localStorage.getItem("term2Math5AppsScriptUrl")||"https://script.goog
 function makeId(){return "M5T2-"+Date.now()+"-"+Math.random().toString(36).slice(2,8)}
 function sheetSend(payload){if(!apiUrl)return;try{fetch(apiUrl,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({...payload,sessionId})}).catch(()=>{});}catch(e){}}
 function beep(freq=660,dur=.12,type="sine"){if(!soundOn)return;try{const C=window.AudioContext||window.webkitAudioContext;const c=new C();const o=c.createOscillator(),g=c.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.12,c.currentTime+.015);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+dur);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+dur+.02);o.onended=()=>c.close()}catch(e){}}
-function speakCurrent(){if(!("speechSynthesis"in window)){alert("Text reader is not supported by this browser.");return}speechSynthesis.cancel();const q=QUESTIONS[qIndex];const text=`Question ${qIndex+1}. ${q.q}. `+q.o.map((v,i)=>`Option ${letters[i]}. ${v}.`).join(" ");const u=new SpeechSynthesisUtterance(text);u.rate=.9;u.pitch=1;u.lang="en-US";speechSynthesis.speak(u)}
-function stopReader(){if("speechSynthesis"in window)speechSynthesis.cancel()}
+function clearReaderHighlight(){
+  speechToken++;
+  document.querySelectorAll(".reader-word").forEach(w=>w.classList.remove("active","spoken"));
+}
+function stopReader(){
+  if("speechSynthesis" in window) speechSynthesis.cancel();
+  clearReaderHighlight();
+}
+function makeReaderMarkup(text){
+  return String(text).split(/(\\s+)/).map(part=>{
+    if(!part || /^\\s+$/.test(part)) return escapeHtml(part);
+    return `<span class="reader-word">${escapeHtml(part)}</span>`;
+  }).join("");
+}
+function speakElement(element, token){
+  return new Promise(resolve=>{
+    if(!element){resolve();return}
+    const words=[...element.querySelectorAll(".reader-word")];
+    if(!words.length){resolve();return}
+    const utterance=new SpeechSynthesisUtterance(words.map(w=>w.textContent).join(" "));
+    utterance.rate=.9; utterance.pitch=1; utterance.lang="en-US";
+    utterance.onboundary=e=>{
+      if(token!==speechToken || answered) return;
+      if(e.name==="word"){
+        const spoken=utterance.text.slice(0,e.charIndex).trim().split(/\\s+/).length-1;
+        words.forEach((w,i)=>{
+          w.classList.toggle("active",i===spoken);
+          w.classList.toggle("spoken",i<spoken);
+        });
+      }
+    };
+    utterance.onend=()=>{if(token===speechToken) words.forEach(w=>{w.classList.remove("active");w.classList.add("spoken")});resolve()};
+    utterance.onerror=()=>resolve();
+    speechSynthesis.speak(utterance);
+  });
+}
+async function speakCurrent(){
+  if(!("speechSynthesis" in window)){alert("Text reader is not supported by this browser.");return}
+  if(!readerMode) setReaderMode(true);
+  stopReader();
+  const token=speechToken;
+  const q=QUESTIONS[qIndex];
+  $("questionText").innerHTML=makeReaderMarkup(q.q);
+  const choiceButtons=[...$("choices").querySelectorAll(".choice")];
+  for(let i=0;i<choiceButtons.length;i++){
+    const label=choiceButtons[i].querySelector(".letter");
+    const text=choiceButtons[i].querySelector("span:last-child");
+    if(text) text.innerHTML=makeReaderMarkup(`Option ${letters[i]}. ${q.o[i]}`);
+  }
+  await speakElement($("questionText"),token);
+  for(let i=0;i<choiceButtons.length;i++){
+    if(token!==speechToken || answered) return;
+    await speakElement(choiceButtons[i].querySelector("span:last-child"),token);
+  }
+  if(token===speechToken){
+    document.querySelectorAll(".reader-word").forEach(w=>w.classList.remove("active","spoken"));
+  }
+}
+function setReaderMode(enabled){
+  readerMode=!!enabled;
+  $("readerModeBtn").textContent=readerMode?"🔈 Text Reader: ON (60s)":"🔈 Text Reader: OFF (30s)";
+  $("readerModeBtn").setAttribute("aria-pressed",String(readerMode));
+  if(timerId && !answered){
+    timeLeft=readerMode?60:30;
+    updateTimer();
+  }
+}
 function renderScores(){ $("scoreboard").innerHTML=players.map((p,i)=>`<div class="player ${i===turn?"active":""}"><div class="turn">${i===turn?"▶ CURRENT TURN":"PLAYER "+(i+1)}</div><div class="pname">${escapeHtml(p)}</div><div class="score">${scores[i]}</div><div class="hint">points</div></div>`).join("")}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function startTimer(){clearInterval(timerId);timeLeft=30;updateTimer();timerId=setInterval(()=>{timeLeft--;updateTimer();if(timeLeft<=0){clearInterval(timerId);if(!answered)recordAnswer(-1,true)}},1000)}
+function startTimer(){clearInterval(timerId);timeLeft=readerMode?60:30;updateTimer();timerId=setInterval(()=>{timeLeft--;updateTimer();if(timeLeft<=0){clearInterval(timerId);if(!answered)recordAnswer(-1,true)}},1000)}
 function updateTimer(){$("timer").textContent="⏱ "+timeLeft+"s";$("timer").classList.toggle("urgent",timeLeft<=8)}
-function renderQuestion(){answered=false;stopReader();const q=QUESTIONS[qIndex];$("roundLabel").textContent=`Question ${qIndex+1} of ${QUESTIONS.length}`;$("turnLabel").textContent=`${players[turn]}'s turn`;$("qnumber").textContent=`ITEM ${qIndex+1}`;$("topicLabel").textContent=q.topic;$("questionText").textContent=q.q;$("progressFill").style.width=(qIndex/QUESTIONS.length*100)+"%";$("feedback").className="feedback";$("feedback").textContent="";$("nextBtn").classList.add("hidden");$("choices").innerHTML=q.o.map((v,i)=>`<button class="choice" type="button" data-choice="${i}"><span class="letter">${letters[i]}</span><span>${escapeHtml(v)}</span></button>`).join("");$("choices").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>recordAnswer(Number(b.dataset.choice),false)));renderScores();startTimer()}
+function renderQuestion(){answered=false;stopReader();const q=QUESTIONS[qIndex];$("roundLabel").textContent=`Question ${qIndex+1} of ${QUESTIONS.length}`;$("turnLabel").textContent=`${players[turn]}'s turn`;$("qnumber").textContent=`ITEM ${qIndex+1}`;$("topicLabel").textContent=q.topic;$("questionText").innerHTML=makeReaderMarkup(q.q);$("progressFill").style.width=(qIndex/QUESTIONS.length*100)+"%";$("feedback").className="feedback";$("feedback").textContent="";$("nextBtn").classList.add("hidden");$("choices").innerHTML=q.o.map((v,i)=>`<button class="choice" type="button" data-choice="${i}"><span class="letter">${letters[i]}</span><span>${makeReaderMarkup(v)}</span></button>`).join("");$("choices").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>recordAnswer(Number(b.dataset.choice),false)));renderScores();startTimer()}
 function recordAnswer(choice,timedOut){if(answered)return;answered=true;clearInterval(timerId);stopReader();const q=QUESTIONS[qIndex],accepted=Array.isArray(q.a)?q.a:[q.a],correct=accepted.includes(choice);const earned=correct?10:0;scores[turn]+=earned;const row={question:qIndex+1,topic:q.topic,player:players[turn],choice:choice<0?"TIME":letters[choice],correct:accepted.map(i=>letters[i]).join("/"),isCorrect:correct,points:earned,timeLeft};history.push(row);
 [...$("choices").querySelectorAll("button")].forEach((b,i)=>{b.disabled=true;if(accepted.includes(i))b.classList.add("correct");if(i===choice&&!correct)b.classList.add("wrong")});
 const fb=$("feedback");fb.className="feedback show "+(correct?"good":"bad");fb.textContent=timedOut?`⏰ Time is up! Correct answer: ${accepted.map(i=>letters[i]).join(" or ")}.`:correct?`🎉 Correct! +10 points.`:`Not quite. Correct answer: ${accepted.map(i=>letters[i]).join(" or ")}.`;beep(correct?880:220,.18,correct?"sine":"triangle");renderScores();$("nextBtn").classList.remove("hidden");$("nextBtn").textContent=qIndex===QUESTIONS.length-1&&turn===2?"See results 🏆":"Next player ➜";sheetSend({action:"answer",questionNumber:qIndex+1,topic:q.topic,player:players[turn],selectedAnswer:row.choice,correctAnswer:row.correct,isCorrect:correct,points:earned,timeLeft})}
 function nextTurn(){if(!answered)return;if(turn<2){turn++}else{turn=0;qIndex++}if(qIndex>=QUESTIONS.length){finishGame();return}renderQuestion()}
 function finishGame(){clearInterval(timerId);stopReader();$("game").classList.add("hidden");$("results").classList.remove("hidden");$("progressFill").style.width="100%";const ranked=players.map((name,i)=>({name,score:scores[i]})).sort((a,b)=>b.score-a.score);const leaders=ranked.filter(p=>p.score===ranked[0].score);const winnerLabel=leaders.length>1?"TIE: "+leaders.map(p=>p.name).join(", "):ranked[0].name;$("winnerText").textContent=leaders.length>1?`It’s a tie between ${leaders.map(p=>p.name).join(", ")} at ${ranked[0].score} points! Excellent work!`:`Congratulations, ${ranked[0].name}! You are the champion with ${ranked[0].score} points!`; $("finalPodium").innerHTML=ranked.map((p,i)=>`<div class="rank"><div>${leaders.some(w=>w.name===p.name)?"🏆":["🥈","🥉","🏅"][i]}</div><strong>${escapeHtml(p.name)}</strong><div class="big">${p.score}</div><small>points</small></div>`).join("");$("sheetFinalNote").textContent=apiUrl?"Final scores and winner are being sent to Google Sheets. Check the Game Sessions tab to verify the saved result.":"No Google Sheet URL was configured, so this game’s scores are shown here only.";sheetSend({action:"finish",players:players.map((name,i)=>({name,score:scores[i]})),totalQuestions:QUESTIONS.length,winner:winnerLabel,winningScore:ranked[0].score});confetti();beep(1040,.35)}
 function confetti(){for(let i=0;i<55;i++){const e=document.createElement("i");e.className="confetti";e.style.left=Math.random()*100+"vw";e.style.background=["#2563eb","#f59e0b","#22c55e","#ec4899","#8b5cf6"][i%5];e.style.animationDelay=Math.random()*.8+"s";e.style.transform=`rotate(${Math.random()*360}deg)`;document.body.appendChild(e);setTimeout(()=>e.remove(),3500)}}
-function begin(){players=[0,1,2].map(i=>$( "name"+i).value.trim()||`Player ${i+1}`);if(new Set(players.map(p=>p.toLowerCase())).size<3){alert("Please enter three different player names.");return}scores=[0,0,0];qIndex=0;turn=0;history=[];sessionId=makeId();$("setup").classList.add("hidden");$("results").classList.add("hidden");$("game").classList.remove("hidden");sheetSend({action:"start",players,totalQuestions:QUESTIONS.length,gameTitle:"Math 5 Term 2 Examination Challenge"});renderQuestion()}
+function begin(){stopReader();players=[0,1,2].map(i=>$( "name"+i).value.trim()||`Player ${i+1}`);if(new Set(players.map(p=>p.toLowerCase())).size<3){alert("Please enter three different player names.");return}scores=[0,0,0];qIndex=0;turn=0;history=[];sessionId=makeId();$("setup").classList.add("hidden");$("results").classList.add("hidden");$("game").classList.remove("hidden");sheetSend({action:"start",players,totalQuestions:QUESTIONS.length,gameTitle:"Math 5 Term 2 Examination Challenge"});renderQuestion()}
 function review(){const box=$("reviewList");box.classList.toggle("hidden");box.innerHTML=history.map(h=>`<div style="padding:10px;border-bottom:1px solid #e2e8f0"><b>Q${h.question} · ${escapeHtml(h.player)}</b> — ${h.isCorrect?"Correct":"Incorrect"} · Selected: ${h.choice} · Answer: ${h.correct} · ${h.points} pts</div>`).join("")}
-$("startBtn").addEventListener("click",begin);$("nextBtn").addEventListener("click",nextTurn);$("readBtn").addEventListener("click",speakCurrent);$("readerTop").addEventListener("click",()=>{if(!$("game").classList.contains("hidden"))speakCurrent();else speechSynthesis?.speak(new SpeechSynthesisUtterance("Welcome to the Mathematics 5 Term 2 Examination Challenge. Enter the names of three players and start the challenge."))});$("stopReadBtn").addEventListener("click",stopReader);$("soundBtn").addEventListener("click",()=>{soundOn=!soundOn;$("soundBtn").textContent=soundOn?"🔊 Sound: On":"🔇 Sound: Off";$("soundBtn").setAttribute("aria-pressed",String(soundOn));if(soundOn)beep()});
+$("startBtn").addEventListener("click",begin);$("nextBtn").addEventListener("click",nextTurn);$("readBtn").addEventListener("click",speakCurrent);$("readerTop").addEventListener("click",()=>{if(!$("game").classList.contains("hidden"))speakCurrent();else if("speechSynthesis" in window){setReaderMode(true);speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance("Welcome to the Mathematics 5 Term 2 Examination Challenge. Enter the names of three players and start the challenge."))}});$("readerModeBtn").addEventListener("click",()=>{setReaderMode(!readerMode);if(!readerMode)stopReader()});$("stopReadBtn").addEventListener("click",stopReader);$("soundBtn").addEventListener("click",()=>{soundOn=!soundOn;$("soundBtn").textContent=soundOn?"🔊 Sound: On":"🔇 Sound: Off";$("soundBtn").setAttribute("aria-pressed",String(soundOn));if(soundOn)beep()});
 $("settingsBtn").addEventListener("click",()=>{$("apiUrlModal").value=apiUrl;$("settingsModal").classList.remove("hidden");setStatus(apiUrl?"A URL is saved.":"No URL saved.")});$("closeSettings").addEventListener("click",()=>$("settingsModal").classList.add("hidden"));$("saveApiModal").addEventListener("click",()=>{saveApi($("apiUrlModal").value);$("settingsModal").classList.add("hidden")});$("saveApiSetup").addEventListener("click",()=>saveApi($("apiUrlSetup").value));$("playAgain").addEventListener("click",()=>{$("results").classList.add("hidden");$("setup").classList.remove("hidden");$("reviewList").classList.add("hidden")});$("reviewBtn").addEventListener("click",review);
 if(apiUrl)setStatus("Google Apps Script URL is prefilled. Save it or open Google Sheet settings to change it.","ok");
 </script>
